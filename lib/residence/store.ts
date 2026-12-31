@@ -11,7 +11,7 @@ import { seed, type Home, type State } from "./seed";
  * authenticated API and entry notes must only leave the server when
  * `entryAccess` allows it.
  */
-const KEY = "phr-residence-v1";
+const KEY = "phr-residence-v2";
 let state: State | null = null;
 const listeners = new Set<() => void>();
 
@@ -30,7 +30,7 @@ function save(next: State) {
   try {
     localStorage.setItem(KEY, JSON.stringify(next));
   } catch {
-    throw new Error("This browser is out of space for the preview. Reset it and try again.");
+    throw new Error("Demo is full");
   }
   state = next;
   listeners.forEach((l) => l());
@@ -70,7 +70,7 @@ export function run(jobId: string, action: Action, role: Role) {
   save({ ...s, jobs: s.jobs.map((j) => (j.id === jobId ? apply(j, action, role, ctx) : j)) });
 }
 
-export function request(input: Pick<Job, "title" | "room" | "description" | "care">): string {
+export function request(input: Pick<Job, "thing" | "room" | "note" | "photo">): string {
   const s = load();
   const id = String(Math.max(1000, ...s.jobs.map((j) => Number(j.id))) + 1);
   const at = new Date().toISOString();

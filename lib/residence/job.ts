@@ -2,8 +2,8 @@
  * Rules for a Precision Residence work order.
  *
  * Pure functions, no I/O: `apply` takes a job and an action and returns the next
- * job, or throws RuleError with a message written for the person who tapped the
- * button. Each rule answers a complaint found in docs/residence-research.md.
+ * job, or throws RuleError. Messages are shown on screen, so four words at most.
+ * Each rule answers a complaint found in docs/residence-research.md.
  */
 
 export type Role = "owner" | "technician";
@@ -61,10 +61,10 @@ export interface LogEntry {
 
 export interface Job {
   id: string;
-  title: string;
-  room: string;
-  description: string;
-  care: string; // what must be protected or not touched
+  thing: string; // catalog id: what is broken
+  room: string; // catalog id
+  note?: string;
+  photo?: string; // data URL from the owner
   status: Status;
   createdAt: string;
   quote?: Quote;
@@ -136,11 +136,11 @@ export function licenseBlocks(
   if (licenseNumber) return [];
   const blocks: string[] = [];
   if (cents >= UNLICENSED_LIMIT_CENTS)
-    blocks.push("Labor and materials together reach $1,000 or more.");
-  if (facts.needsPermit) blocks.push("The work needs a building permit.");
+    blocks.push("$1,000 or more");
+  if (facts.needsPermit) blocks.push("Needs permit");
   if (facts.partOfLargerProject)
-    blocks.push("It is part of a larger project, so the small-job limit does not apply.");
-  if (facts.usesHelpers) blocks.push("Someone other than the technician would be paid to help.");
+    blocks.push("Bigger project");
+  if (facts.usesHelpers) blocks.push("Paid helper");
   return blocks;
 }
 
@@ -173,12 +173,12 @@ function need(ok: unknown, message: string): asserts ok {
 }
 
 function checkLines(lines: Line[]) {
-  need(lines.length > 0, "Add at least one priced line.");
+  need(lines.length > 0, "Add a price");
   for (const l of lines) {
-    need(l.label.trim(), "Every line needs a description.");
-    need(Number.isInteger(l.cents) && l.cents >= 0, `Enter a valid price for “${l.label}”.`);
+    need(l.label.trim(), "Line needs a name");
+    need(Number.isInteger(l.cents) && l.cents >= 0, "Check the price");
   }
-  need(sum(lines) > 0, "The total has to be more than $0.");
+  need(sum(lines) > 0, "Add a price");
 }
 
 const usd = (cents: number) =>
@@ -190,10 +190,10 @@ const usd = (cents: number) =>
 export { usd as formatCents };
 
 export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
-  need(ACTOR[action.type] === role, `Only the ${ACTOR[action.type]} can do that.`);
+  need(ACTOR[action.type] === role, `Only the ${ACTOR[action.type]} can`);
 
   const in_ = (...s: Status[]) =>
-    need(s.includes(job.status), "This work order has moved on. Check its current status.");
+    need(s.includes(job.status), "This job moved on");
   const next = (patch: Partial<Job>, text: string): Job => ({
     ...job,
     ...patch,
@@ -201,7 +201,7 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
   });
   const item = (id: string) => {
     const found = job.quote?.checklist.find((i) => i.id === id);
-    need(found, "That item is not on this work order.");
+    need(found, "Item not found");
     return found;
   };
   const withItem = (id: string, patch: Partial<CheckItem>): Quote => ({
@@ -216,20 +216,20 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
       checkLines(q.lines);
       need(
         q.checklist.length > 0 && q.checklist.every((i) => i.text.trim()),
-        "List what “finished” looks like. The owner signs off against it.",
+        "Add finished items",
       );
       const start = new Date(q.windowStart).getTime();
-      need(Number.isFinite(start), "Choose an arrival time.");
-      need(start > ctx.now.getTime(), "The arrival window has to be in the future.");
+      need(Number.isFinite(start), "Pick a time");
+      need(start > ctx.now.getTime(), "Pick a later time");
       const blocks = licenseBlocks(sum(q.lines), q, ctx.licenseNumber);
-      need(blocks.length === 0, `This needs a licensed contractor. ${blocks.join(" ")}`);
+      need(blocks.length === 0, "License needed");
       return next({ status: "quoted", quote: q }, `Quoted a fixed ${usd(sum(q.lines))}`);
     }
 
     case "refer": {
       in_("requested", "quoted");
       const blocks = licenseBlocks(sum(action.lines), action.facts, ctx.licenseNumber);
-      need(blocks.length > 0, "Nothing here requires a referral. Send a quote instead.");
+      need(blocks.length > 0, "No license needed");
       return next(
         { status: "referred", referral: blocks, quote: undefined },
         "Referred to a licensed contractor",
@@ -240,7 +240,7 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
       in_("quoted");
       need(
         windowEnd(job.quote!).getTime() > ctx.now.getTime(),
-        "That arrival window has passed. Ask for a new time.",
+        "That time passed",
       );
       return next({ status: "scheduled" }, `Approved ${usd(total(job))}`);
 
@@ -250,7 +250,7 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
 
     case "arrive": {
       in_("scheduled");
-      need(entryAccess(job, ctx.now), "Check in opens one hour before the arrival window.");
+      need(entryAccess(job, ctx.now), "Too early");
       const arrived = { ...job, arrivedAt: ctx.now.toISOString() };
       const late = minutesLate(arrived);
       return next(
@@ -261,8 +261,8 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
 
     case "proposeChange": {
       in_("on_site");
-      need(!pendingChange(job), "The owner still has a change to answer.");
-      need(action.reason.trim(), "Say what you found and why the price changes.");
+      need(!pendingChange(job), "Owner must answer first");
+      need(action.reason.trim(), "Pick a reason");
       checkLines(action.lines);
       const blocks = licenseBlocks(
         total(job) + sum(action.lines),
@@ -271,7 +271,7 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
       );
       need(
         blocks.length === 0,
-        `This change would push the job past what can be done without a license. ${blocks.join(" ")}`,
+        "License needed",
       );
       const change: Change = {
         id: action.id,
@@ -287,7 +287,7 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
 
     case "decideChange": {
       const change = pendingChange(job);
-      need(change, "There is no change waiting on you.");
+      need(change, "Nothing to answer");
       const status = action.approve ? "approved" : "declined";
       return next(
         { changes: job.changes.map((c) => (c === change ? { ...c, status } : c)) },
@@ -298,7 +298,7 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
     case "addPhoto": {
       in_("on_site", "correction");
       const found = item(action.itemId);
-      need(action.photo.startsWith("data:image/"), "Choose a photo.");
+      need(action.photo.startsWith("data:image/"), "Add a photo");
       return next(
         { quote: withItem(found.id, { photo: action.photo, issue: undefined }) },
         `Photographed “${found.text}”`,
@@ -307,9 +307,9 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
 
     case "finish": {
       in_("on_site", "correction");
-      need(!pendingChange(job), "The owner still has a change to answer.");
+      need(!pendingChange(job), "Owner must answer first");
       const missing = job.quote!.checklist.filter((i) => !i.photo).length;
-      need(missing === 0, `${missing} item${missing === 1 ? "" : "s"} still need a photo.`);
+      need(missing === 0, `${missing} more photo${missing === 1 ? "" : "s"}`);
       return next({ status: "review" }, "Finished, ready for sign-off");
     }
 
@@ -317,7 +317,7 @@ export function apply(job: Job, action: Action, role: Role, ctx: Context): Job {
       // Closed jobs can be reopened: some faults only show up later.
       in_("review", "closed");
       const found = item(action.itemId);
-      need(action.text.trim(), "Describe what is wrong.");
+      need(action.text.trim(), "Say what's wrong");
       return next(
         {
           status: "correction",

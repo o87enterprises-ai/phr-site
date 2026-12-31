@@ -8,3 +8,4 @@
 export const LICENSE_NUMBER: string | null = null;
 
 export const TECHNICIAN = "Tiwayne";
+export const PHONE = "+15109384277";

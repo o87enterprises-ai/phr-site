@@ -21,7 +21,7 @@ const quote = (over: Partial<Quote> = {}): Quote => ({
   ...over,
 });
 const fresh = (): Job => ({
-  id: "1", title: "Door", room: "Library", description: "", care: "",
+  id: "1", thing: "door", room: "living",
   status: "requested", createdAt: T0.toISOString(), changes: [], log: [],
 });
 const DAY = 24 * 60;
@@ -63,7 +63,7 @@ test("a change costs nothing unless the owner approves it", () => {
   const propose: Action = { type: "proposeChange", id: "c", reason: "Rotten jamb", lines: [labor(90_00)] };
   const waiting = run(onSite(), ["technician", propose, DAY + 20]);
   assert.equal(total(waiting), 460_00);
-  assert.throws(() => apply(waiting, { type: "finish" }, "technician", at(DAY + 21)), /change to answer/);
+  assert.throws(() => apply(waiting, { type: "finish" }, "technician", at(DAY + 21)), /must answer/);
   assert.equal(total(run(waiting, ["owner", { type: "decideChange", approve: false }, DAY + 22])), 460_00);
   assert.equal(total(run(waiting, ["owner", { type: "decideChange", approve: true }, DAY + 22])), 550_00);
 });
@@ -79,19 +79,19 @@ test("permits, larger projects and paid helpers each block unlicensed work", () 
     assert.equal(licenseBlocks(100_00, { ...facts, [key]: true }, null).length, 1, key);
     assert.throws(
       () => apply(fresh(), { type: "sendQuote", quote: quote({ [key]: true }) }, "technician", at(0)),
-      /licensed contractor/, key);
+      /License needed/, key);
   }
 });
 
 test("a change order cannot be used to creep past the limit", () => {
   const change: Action = { type: "proposeChange", id: "c", reason: "More", lines: [labor(540_00)] };
-  assert.throws(() => apply(onSite(), change, "technician", at(DAY + 20)), /without a license/);
+  assert.throws(() => apply(onSite(), change, "technician", at(DAY + 20)), /License needed/);
   assert.equal(apply(onSite(), change, "technician", at(DAY + 20, "123456")).changes.length, 1);
 });
 
 test("finishing needs a photo of every item", () => {
   const half = run(onSite(), ["technician", { type: "addPhoto", itemId: "a", photo: PHOTO }, DAY + 30]);
-  assert.throws(() => apply(half, { type: "finish" }, "technician", at(DAY + 31)), /1 item still need/);
+  assert.throws(() => apply(half, { type: "finish" }, "technician", at(DAY + 31)), /1 more photo/);
 });
 
 test("an issue clears the photo and must be re-proved, even after closing", () => {
@@ -127,7 +127,7 @@ test("lateness counts from the end of the window", () => {
 
 test("a stale quote cannot be approved", () => {
   const quoted = run(fresh(), ["technician", { type: "sendQuote", quote: quote() }, 0]);
-  assert.throws(() => apply(quoted, { type: "approveQuote" }, "owner", at(DAY + 31)), /has passed/);
+  assert.throws(() => apply(quoted, { type: "approveQuote" }, "owner", at(DAY + 31)), /time passed/);
 });
 
 test("bad prices are rejected", () => {

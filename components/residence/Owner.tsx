@@ -1,272 +1,209 @@
 "use client";
 
 import { useState } from "react";
-import { TECHNICIAN } from "@/lib/residence/config";
+import { ArrowRight, Check, CircleX, ExternalLink, House, KeyRound, LayoutGrid, Phone, Send, ThumbsDown, ThumbsUp, Wrench, X } from "lucide-react";
+import { PHONE } from "@/lib/residence/config";
 import { formatCents, minutesLate, pendingChange, sum, total, type Action, type Job } from "@/lib/residence/job";
 import type { Home } from "@/lib/residence/seed";
 import { request, run, updateHome } from "@/lib/residence/store";
-import { field, formatWindow, History, JobRows, Lines, needs, onSubmit, PriceSheet, statusText, useAttempt } from "./parts";
+import { CARE, REASONS, ROOMS, RULES, THINGS } from "./catalog";
+import { Btn, Confirm, JobTile, PhotoButton, Price, roomOf, stateOf, Steps, thingOf, Tile, Toggles, useAttempt, When } from "./parts";
 
-export function OwnerList({ home, jobs }: { home: Home; jobs: Job[] }) {
-  const mine = jobs.filter((j) => needs(j, "owner"));
-  const rest = jobs.filter((j) => !needs(j, "owner"));
+export function OwnerStart({ jobs }: { jobs: Job[] }) {
+  const mine = jobs.filter((j) => stateOf(j, "owner").turn);
   return (
     <>
-      <header className="r-head">
-        <h1>{home.name}</h1>
-        <a className="r-btn" href="#owner/new">Request work</a>
-      </header>
-      {mine.length > 0 && (
-        <section>
-          <h2>Needs your answer</h2>
-          <JobRows jobs={mine} role="owner" />
-        </section>
-      )}
-      <section>
-        <h2>{mine.length ? "Everything else" : "Work orders"}</h2>
-        {rest.length ? <JobRows jobs={rest} role="owner" /> : <p className="r-muted">Nothing else open.</p>}
-      </section>
+      <h1>{mine.length ? "Tap to answer" : "Hello"}</h1>
+      {mine.length > 0 && <div className="r-tiles">{mine.map((j) => <JobTile key={j.id} job={j} role="owner" />)}</div>}
+      <div className="r-tiles">
+        <Tile href="#owner/fix" icon={Wrench} label="Fix something" tone={mine.length ? "plain" : "main"} />
+        <Tile href="#owner/jobs" icon={LayoutGrid} label="My jobs" />
+        <Tile href="#owner/house" icon={House} label="My house" />
+        <Tile href={`tel:${PHONE}`} icon={Phone} label="Call us" />
+      </div>
     </>
   );
 }
 
-export function OwnerRequest({ home }: { home: Home }) {
-  const { attempt, error } = useAttempt();
+export function OwnerJobs({ jobs }: { jobs: Job[] }) {
   return (
-    <form
-      className="r-form"
-      onSubmit={onSubmit((d) =>
-        attempt(() => {
-          const id = request({
-            title: field(d, "title"),
-            room: field(d, "room"),
-            description: field(d, "description"),
-            care: field(d, "care"),
-          });
-          location.hash = `owner/${id}`;
-        }),
-      )}
-    >
-      <h1>Request work</h1>
-      <p>{TECHNICIAN} sees this and nobody else does. You’ll get one fixed price before anything is booked.</p>
-      <label>What needs attention?<input name="title" required maxLength={80} placeholder="Cabinet door won’t stay shut" /></label>
-      <label>Room
-        <select name="room" required defaultValue="">
-          <option value="" disabled>Choose a room</option>
-          {home.rooms.map((r) => <option key={r.id}>{r.name}</option>)}
-          <option>Somewhere else</option>
-        </select>
-      </label>
-      <label>What happens, and when?<textarea name="description" rows={3} required /></label>
-      <label>Anything to protect or leave alone? <span className="r-muted">Optional</span><textarea name="care" rows={2} /></label>
+    <>
+      <h1>My jobs</h1>
+      <div className="r-tiles">{jobs.map((j) => <JobTile key={j.id} job={j} role="owner" />)}</div>
+    </>
+  );
+}
+
+/** Room, then thing, then photo. The path holds the answers so Back works. */
+export function OwnerFix({ room, thing }: { room?: string; thing?: string }) {
+  const { attempt, error, setError } = useAttempt();
+  const [photo, setPhoto] = useState<string>();
+  const [note, setNote] = useState("");
+
+  if (!room || !ROOMS[room])
+    return (
+      <>
+        <h1>Which room?</h1>
+        <div className="r-tiles">
+          {Object.entries(ROOMS).map(([id, r]) => <Tile key={id} href={`#owner/fix/${id}`} icon={r.icon} label={r.label} />)}
+        </div>
+      </>
+    );
+  if (!thing || !THINGS[thing])
+    return (
+      <>
+        <h1>What’s broken?</h1>
+        <div className="r-tiles r-three">
+          {Object.entries(THINGS).map(([id, t]) => <Tile key={id} href={`#owner/fix/${room}/${id}`} icon={t.icon} label={t.label} />)}
+        </div>
+      </>
+    );
+  return (
+    <div className="r-one">
+      <h1>Show us</h1>
+      <PhotoButton label={photo ? "Got it" : "Take a photo"} src={photo} onPhoto={setPhoto} onError={setError} />
+      <textarea aria-label="Say more" placeholder="Say more (optional)" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
       {error}
-      <button className="r-btn">Send request</button>
-    </form>
+      <Btn
+        icon={Send}
+        label="Send"
+        disabled={!photo && !note.trim()}
+        onClick={() => attempt(() => {
+          const id = request({ room, thing, photo, note: note.trim() || undefined });
+          location.replace(`#owner/${id}`);
+        })}
+      />
+    </div>
   );
 }
 
-function Decision({ job, act }: { job: Job; act: (a: Action) => void }) {
+function Answer({ job, act }: { job: Job; act: (a: Action) => boolean }) {
+  const [wrong, setWrong] = useState(false);
   const change = pendingChange(job);
-  if (job.status === "quoted")
-    return (
-      <div className="r-panel">
-        <p className="r-price">{formatCents(total(job))}</p>
-        <p>Labor and materials, fixed. {TECHNICIAN} arrives {formatWindow(job.quote!.windowStart, job.quote!.windowMinutes)}.</p>
-        <button className="r-btn" onClick={() => act({ type: "approveQuote" })}>Approve price and time</button>
-        <button className="r-btn-quiet" onClick={() => act({ type: "cancel" })}>Turn it down</button>
-      </div>
-    );
-  if (change)
-    return (
-      <div className="r-panel">
-        <h2>Approve this change?</h2>
-        <p>{change.reason}</p>
-        <Lines
-          lines={change.lines}
-          footer={<tr><th scope="row">New total if approved</th><td className="r-num">{formatCents(total(job) + sum(change.lines))}</td></tr>}
-        />
-        <button className="r-btn" onClick={() => act({ type: "decideChange", approve: true })}>Approve {formatCents(sum(change.lines))}</button>
-        <button className="r-btn-quiet" onClick={() => act({ type: "decideChange", approve: false })}>
-          Decline, stay at {formatCents(total(job))}
-        </button>
-      </div>
-    );
-  if (job.status === "review")
-    return (
-      <div className="r-panel">
-        <h2>Is it right?</h2>
-        <p>Check each finished item against the room. Nothing is due until you sign off.</p>
-        <button className="r-btn" onClick={() => act({ type: "accept" })}>Sign off</button>
-      </div>
-    );
-  if (job.status === "scheduled")
-    return (
-      <div className="r-panel">
-        <h2>{formatWindow(job.quote!.windowStart, job.quote!.windowMinutes)}</h2>
-        <p>{TECHNICIAN} is coming in person. Entry notes stay hidden from them until an hour before.</p>
-        <button className="r-btn-quiet" onClick={() => act({ type: "cancel" })}>Cancel visit</button>
-      </div>
-    );
-  if (job.status === "referred")
-    return (
-      <div className="r-panel">
-        <h2>This needs a licensed contractor</h2>
-        <ul>{job.referral?.map((r) => <li key={r}>{r}</li>)}</ul>
-        <a href="https://www.cslb.ca.gov/OnlineServices/CheckLicenseII/CheckLicense.aspx" target="_blank" rel="noreferrer">
-          Check a license with the state
-        </a>
-      </div>
-    );
-  if (job.status === "requested")
-    return (
-      <div className="r-panel">
-        <p>{TECHNICIAN} is pricing this. Nothing is booked yet.</p>
-        <button className="r-btn-quiet" onClick={() => act({ type: "cancel" })}>Withdraw request</button>
-      </div>
-    );
-  return null;
-}
+  const items = job.quote?.checklist ?? [];
 
-function Checklist({ job, act }: { job: Job; act: (a: Action) => boolean }) {
-  const [open, setOpen] = useState<string | null>(null);
-  if (!job.quote) return null;
-  const canFlag = job.status === "review" || job.status === "closed";
-  return (
-    <section>
-      <h2>Finished means</h2>
-      <ul className="r-checks">
-        {job.quote.checklist.map((item) => (
-          <li key={item.id}>
-            {/* eslint-disable-next-line @next/next/no-img-element -- local data URL */}
-            {item.photo && <img src={item.photo} alt={`Finished work: ${item.text}`} />}
-            <div>
-              <p>{item.text}</p>
-              {item.issue && <p className="r-accent">You reported: {item.issue}</p>}
-              {canFlag && open !== item.id && (
-                <button className="r-link" onClick={() => setOpen(item.id)}>This isn’t right</button>
-              )}
-              {open === item.id && (
-                <form
-                  className="r-form"
-                  onSubmit={onSubmit((d) => {
-                    if (act({ type: "raiseIssue", itemId: item.id, text: field(d, "issue") })) setOpen(null);
-                  })}
-                >
-                  <label>What’s wrong?<textarea name="issue" rows={2} required autoFocus /></label>
-                  <div className="r-actions">
-                    <button className="r-btn">Send back</button>
-                    <button type="button" className="r-btn-quiet" onClick={() => setOpen(null)}>Never mind</button>
-                  </div>
-                </form>
-              )}
+  if (change) {
+    const reason = REASONS[change.reason] ?? REASONS.extra;
+    return (
+      <>
+        <p className="r-reason"><reason.icon aria-hidden />{reason.label}</p>
+        <p className="r-shift">
+          <s><span className="r-sr">Now </span>{formatCents(total(job))}</s>
+          <ArrowRight aria-hidden />
+          <strong><span className="r-sr">New </span>{formatCents(total(job) + sum(change.lines))}</strong>
+        </p>
+        <div className="r-btns">
+          <Btn icon={Check} label="Yes" onClick={() => act({ type: "decideChange", approve: true })} />
+          <Btn quiet icon={X} label={`Keep ${formatCents(total(job))}`} onClick={() => act({ type: "decideChange", approve: false })} />
+        </div>
+      </>
+    );
+  }
+  switch (job.status) {
+    case "quoted":
+      return (
+        <>
+          <Price job={job} />
+          <When start={job.quote!.windowStart} minutes={job.quote!.windowMinutes} />
+          <div className="r-btns">
+            <Btn icon={Check} label="Yes" onClick={() => act({ type: "approveQuote" })} />
+            <Confirm icon={X} label="No" ask="Cancel this job?" onYes={() => act({ type: "cancel" })} />
+          </div>
+        </>
+      );
+    case "scheduled":
+      return (
+        <>
+          <When start={job.quote!.windowStart} minutes={job.quote!.windowMinutes} />
+          <Price job={job} />
+          <Confirm icon={CircleX} label="Cancel job" ask="Cancel this job?" onYes={() => act({ type: "cancel" })} />
+        </>
+      );
+    case "requested":
+      return <Confirm icon={CircleX} label="Cancel job" ask="Cancel this job?" onYes={() => act({ type: "cancel" })} />;
+    case "review":
+    case "closed":
+      return (
+        <>
+          {wrong && <h2>Tap what’s wrong</h2>}
+          <ul className="r-proof">
+            {items.map((i) => {
+              // eslint-disable-next-line @next/next/no-img-element -- local data URL
+              const body = <><img src={i.photo} alt="" /><span>{i.text}</span></>;
+              return (
+                <li key={i.id}>
+                  {wrong ? (
+                    <button type="button" onClick={() => { if (act({ type: "raiseIssue", itemId: i.id, text: "Not right" })) setWrong(false); }}>{body}</button>
+                  ) : body}
+                </li>
+              );
+            })}
+          </ul>
+          <Price job={job} />
+          {wrong ? (
+            <Btn quiet icon={X} label="Go back" onClick={() => setWrong(false)} />
+          ) : (
+            <div className="r-btns">
+              {job.status === "review" && <Btn icon={ThumbsUp} label="Good" onClick={() => act({ type: "accept" })} />}
+              <Btn quiet icon={ThumbsDown} label="Not right" onClick={() => setWrong(true)} />
             </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
+          )}
+        </>
+      );
+    case "referred":
+      return (
+        <>
+          <ul className="r-pictures">{job.referral?.map((r) => <li key={r}>{r}</li>)}</ul>
+          <a className="r-btn" href="https://www.cslb.ca.gov/OnlineServices/CheckLicenseII/CheckLicense.aspx" target="_blank" rel="noreferrer">
+            <ExternalLink aria-hidden />Find a pro
+          </a>
+        </>
+      );
+    default:
+      return <Price job={job} />;
+  }
 }
 
 export function OwnerJob({ job }: { job: Job }) {
   const { attempt, error } = useAttempt();
   const act = (a: Action) => attempt(() => run(job.id, a, "owner"));
+  const state = stateOf(job, "owner");
   const late = minutesLate(job);
+  const Icon = thingOf(job).icon;
   return (
-    <article>
-      <a className="r-back" href="#owner">All work orders</a>
-      <header>
-        <h1>{job.title}</h1>
-        <p className="r-muted">{job.room}, work order {job.id}. {statusText(job, "owner")}.</p>
-      </header>
-      <div className="r-split">
-        <aside>
-          <Decision job={job} act={act} />
-          {error}
-          {late > 0 && <p className="r-accent">Arrived {late} minutes after the window.</p>}
-        </aside>
+    <div className="r-one">
+      <header className="r-title">
+        <Icon aria-hidden />
         <div>
-          <PriceSheet job={job} />
-          <Checklist job={job} act={act} />
-          <section>
-            <h2>Your request</h2>
-            <p>{job.description}</p>
-            {job.care && <p>Protect: {job.care}</p>}
-          </section>
-          <History job={job} />
+          <h1>{state.label}</h1>
+          <p>{thingOf(job).label}, {roomOf(job).label.toLowerCase()}</p>
         </div>
-      </div>
-    </article>
-  );
-}
-
-export function OwnerHome({ home }: { home: Home }) {
-  const { attempt, error } = useAttempt();
-  const [saved, setSaved] = useState(false);
-  return (
-    <>
-      <h1>Home record</h1>
-      <p>What anyone working here should know, so you only explain it once.</p>
-      <section>
-        <h2>Entry</h2>
-        <form
-          className="r-form"
-          onChange={() => setSaved(false)}
-          onSubmit={onSubmit((d) =>
-            setSaved(attempt(() => updateHome({
-              ...home,
-              entry: field(d, "entry"),
-              rules: field(d, "rules").split("\n").map((r) => r.trim()).filter(Boolean),
-            }))),
-          )}
-        >
-          <label>How to get in
-            <textarea name="entry" rows={2} defaultValue={home.entry} />
-            <span className="r-muted">Shown to {TECHNICIAN} from an hour before a visit until the work is finished.</span>
-          </label>
-          <label>House rules, one per line<textarea name="rules" rows={3} defaultValue={home.rules.join("\n")} /></label>
-          {error}
-          <div className="r-actions">
-            <button className="r-btn">Save</button>
-            <span role="status" className="r-muted">{saved && "Saved"}</span>
-          </div>
-        </form>
-      </section>
-      <section>
-        <h2>Finishes</h2>
-        {home.rooms.map((room) => <Finishes key={room.id} home={home} roomId={room.id} />)}
-      </section>
-    </>
-  );
-}
-
-function Finishes({ home, roomId }: { home: Home; roomId: string }) {
-  const { attempt, error } = useAttempt();
-  const room = home.rooms.find((r) => r.id === roomId)!;
-  const save = (finishes: typeof room.finishes) =>
-    attempt(() => updateHome({ ...home, rooms: home.rooms.map((r) => (r.id === roomId ? { ...r, finishes } : r)) }));
-  return (
-    <div className="r-room">
-      <h3>{room.name}</h3>
-      <dl>
-        {room.finishes.map((f, i) => (
-          <div key={i}>
-            <dt>{f.what}</dt>
-            <dd>{f.spec}</dd>
-            <button className="r-link" aria-label={`Remove ${f.what} from ${room.name}`} onClick={() => save(room.finishes.filter((_, n) => n !== i))}>Remove</button>
-          </div>
-        ))}
-      </dl>
-      <form
-        className="r-inline"
-        onSubmit={onSubmit((d, form) => {
-          if (save([...room.finishes, { what: field(d, "what"), spec: field(d, "spec") }])) form.reset();
-        })}
-      >
-        <input name="what" required aria-label={`Surface in ${room.name}`} placeholder="Surface" />
-        <input name="spec" required aria-label={`Finish and care in ${room.name}`} placeholder="Finish and care" />
-        <button className="r-btn-quiet">Add</button>
-      </form>
+      </header>
+      <Steps job={job} />
+      {late > 0 && <p className="r-reason">{late} min late</p>}
+      <Answer key={job.status} job={job} act={act} />
       {error}
     </div>
+  );
+}
+
+export function OwnerHouse({ home }: { home: Home }) {
+  const { attempt, error } = useAttempt();
+  const save = (patch: Partial<Home>) => attempt(() => updateHome({ ...home, ...patch }));
+  const flip = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  return (
+    <>
+      <h1>My house</h1>
+      <label className="r-code">
+        <KeyRound aria-hidden />
+        <span>Gate code</span>
+        <input inputMode="numeric" autoComplete="off" value={home.code} onChange={(e) => save({ code: e.target.value })} />
+      </label>
+      {error}
+      <h2>House rules</h2>
+      <Toggles options={RULES} on={(id) => home.rules.includes(id)} toggle={(id) => save({ rules: flip(home.rules, id) })} />
+      <h2>Be careful with</h2>
+      <Toggles options={CARE} on={(id) => home.care.includes(id)} toggle={(id) => save({ care: flip(home.care, id) })} />
+    </>
   );
 }

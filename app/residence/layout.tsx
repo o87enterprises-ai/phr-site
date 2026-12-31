@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   openGraph: null,
 };
 
-export const viewport: Viewport = { themeColor: "#12100C" };
+export const viewport: Viewport = { themeColor: "#FAF6EC" };
 
 export default function ResidenceLayout({ children }: { children: React.ReactNode }) {
   return <div className={`residence ${interTight.variable}`}>{children}</div>;
